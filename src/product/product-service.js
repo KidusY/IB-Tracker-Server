@@ -15,8 +15,7 @@ const ProductService = {
 			.insert(product)
 			.into('product')
 			.returning('*')
-			.then(([ product ]) => product)
-			.then((product) => ProductService.getByProductId(db, product.productid));
+			.then(([ product ]) => product);
 	},
 
 	deleteProduct(db, productId) {		
