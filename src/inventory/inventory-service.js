@@ -17,8 +17,7 @@ const inventoryService = {
 			.insert(inventory)
 			.into('inventory')
 			.returning('*')
-			.then(([ inventory ]) => inventory)
-			.then((inventory) => inventoryService.getByInventoryId(db, inventory.inventoryid));
+			.then(([ inventory ]) => inventory);
 	},
 
 	deleteInventory(db, inventoryId) {

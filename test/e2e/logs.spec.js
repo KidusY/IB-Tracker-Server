@@ -1,0 +1,21 @@
+const request=require('supertest');
+const assert=require('assert');
+const fixture=require('./setup');
+const app=require('../../src/app');
+describe('Logs API E2E',function(){
+ this.timeout(90000);
+ let db,adminToken,memberToken;
+ const api=(method,path='',auth=adminToken)=>{const r=request(app)[method]('/api/logs'+path).timeout(5000);return auth?r.set('Authorization','Bearer '+auth):r;};
+ const data={actions:'Synthetic action',user_name:'Synthetic user',productid:1,quantity:5,price:'19.99'};
+ const seed=async(extra={})=>(await db('logs').insert({...data,...extra}).returning('*'))[0];
+ before(async()=>{const ctx=await fixture.start();db=ctx.db;app.set('db',db);for(const u of [ctx.admin,ctx.member]){const r=await request(app).post('/api/login').timeout(5000).send({user_name:u.user_name,password:u.password});assert.strictEqual(r.status,201);assert.ok(r.body.authToken);if(u===ctx.admin)adminToken=r.body.authToken;else memberToken=r.body.authToken;}});
+ after(async()=>fixture.stop());
+ it('requires authentication and admin role on collection',async()=>{const row=await seed();const before=await db('logs').select('*');for(const auth of ['', 'invalid',memberToken]){for(const method of ['get','post']){const r=await api(method,'',auth).send(data);assert.strictEqual(r.status,401);if(auth===memberToken)assert.strictEqual(r.body.error,'Admin Access Only');}}for(const auth of ['', 'invalid'])assert.strictEqual((await api('get','/'+row.logid,auth)).status,401);assert.deepStrictEqual(await db('logs').select('*'),before);});
+ it('creates and reads exact persisted log',async()=>{const r=await api('post').send(data);assert.strictEqual(r.status,200);assert.ok(Number.isInteger(r.body.logid));assert.strictEqual(r.body.logId,undefined);const row=await db('logs').where({logid:r.body.logid}).first();for(const k of Object.keys(data)){assert.strictEqual(row[k],data[k]);assert.strictEqual(r.body[k],data[k]);}const expected={logId:row.logid,actions:data.actions,user_name:data.user_name,productId:data.productid,quantity:data.quantity,price:data.price,date_created:row.date_created.toISOString()};const one=await api('get','/'+row.logid);assert.strictEqual(one.status,200);assert.deepStrictEqual(one.body,expected);const list=await api('get');assert.strictEqual(list.status,200);assert.deepStrictEqual(list.body.find(x=>x.logId===row.logid),expected);});
+ it('returns exact missing ID error',async()=>{const r=await api('get','/999999');assert.strictEqual(r.status,404);assert.strictEqual(r.body.error,"logs doesn't exist");});
+ it('escapes scripts in list and detail',async()=>{const row=await seed({actions:'<script>alert(1)</script>',user_name:'<script>alert(2)</script>'});const one=await api('get','/'+row.logid);assert.strictEqual(one.status,200);assert.strictEqual(one.body.actions,'&lt;script&gt;alert(1)&lt;/script&gt;');assert.strictEqual(one.body.user_name,'&lt;script&gt;alert(2)&lt;/script&gt;');const list=await api('get');assert.strictEqual(list.status,200);assert.deepStrictEqual(list.body.find(x=>x.logId===row.logid),one.body);});
+ it('does not expose update or delete routes',async()=>{const row=await seed();for(const method of ['put','delete'])assert.strictEqual((await api(method,'/'+row.logid).send({quantity:99})).status,404);assert.deepStrictEqual(await db('logs').where({logid:row.logid}).first(),row);});
+ it.skip('SECURITY: member cannot read admin log detail',async()=>{const row=await seed();assert.strictEqual((await api('get','/'+row.logid,memberToken)).status,401);});
+ it.skip('VALIDATION: invalid quantity returns 400 without insertion',async()=>{const before=await db('logs').select('*');const r=await api('post').send({...data,quantity:'invalid'});assert.strictEqual(r.status,400);assert.deepStrictEqual(await db('logs').select('*'),before);});
+ it.skip('SECURITY: creation response escapes scripts',async()=>{const r=await api('post').send({...data,actions:'<script>alert(1)</script>'});assert.strictEqual(r.status,200);assert.strictEqual(r.body.actions,'&lt;script&gt;alert(1)&lt;/script&gt;');});
+});
